@@ -45,6 +45,7 @@ import {
   handleSyncIssueCommand,
   handleSyncThreadCommand,
 } from "./discordCommands";
+import { startAutoResync } from "./resync";
 
 /**
  * ThreadUpdate is compared against these fields, so they must start from what
@@ -162,6 +163,8 @@ export async function handleClientReady(client: Client) {
   }
 
   await registerCommands();
+
+  startAutoResync();
 }
 
 export async function handleInteractionCreate(interaction: Interaction) {

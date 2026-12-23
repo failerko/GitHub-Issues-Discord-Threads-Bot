@@ -344,7 +344,8 @@ export async function getIssueComments(issueNumber: number) {
   }
 }
 
-export async function listIssues(): Promise<GitIssue[]> {
+/** All issues, or only those updated after `since`. */
+export async function listIssues(since?: Date): Promise<GitIssue[]> {
   // Must paginate: the default page size is 30, so on any repository with
   // more issues than that the older thread-to-issue links are never loaded
   // and every handler that looks a thread up in the store silently no-ops.
@@ -352,6 +353,7 @@ export async function listIssues(): Promise<GitIssue[]> {
     ...repoCredentials,
     state: "all",
     per_page: 100,
+    ...(since && { since: since.toISOString() }),
   });
   return issues as GitIssue[];
 }
@@ -591,6 +593,7 @@ export async function setProjectField(
 export interface BoardFields {
   status?: string;
   priority?: string;
+  updatedAt: Date; // when the card last changed; the issue has its own date
 }
 
 /**
@@ -608,6 +611,7 @@ export async function getBoardFields(): Promise<Map<string, BoardFields>> {
         items?: {
           pageInfo: { hasNextPage: boolean; endCursor: string | null };
           nodes: {
+            updatedAt: string;
             content?: { id?: string };
             fieldValues: { nodes: { name?: string; field?: { id?: string } }[] };
           }[];
@@ -620,6 +624,7 @@ export async function getBoardFields(): Promise<Map<string, BoardFields>> {
             items(first: 100, after: $after, archivedStates: [ARCHIVED, NOT_ARCHIVED]) {
               pageInfo { hasNextPage endCursor }
               nodes {
+                updatedAt
                 content { ... on Issue { id } }
                 fieldValues(first: 50) {
                   nodes {
@@ -649,6 +654,7 @@ export async function getBoardFields(): Promise<Map<string, BoardFields>> {
       fields.set(item.content.id, {
         status: valueOf(store.statusFieldId),
         priority: valueOf(store.priorityFieldId),
+        updatedAt: new Date(item.updatedAt),
       });
     }
     after = items.pageInfo.hasNextPage ? items.pageInfo.endCursor : null;
