@@ -99,15 +99,6 @@
   - Use type guards instead of type assertions
   - Enable `noImplicitAny` and `noUncheckedIndexedAccess` in tsconfig
 
-**SQL Injection-like Vulnerability in GraphQL Query:**
-
-- Risk: Direct string interpolation in GraphQL mutation without escaping
-- Files: `src/github/githubActions.ts:261`
-- Current mitigation: Only uses node_id from internal state, but still poor practice
-- Recommendations:
-  - Use proper GraphQL variables instead of string interpolation
-  - Example: Use graphql template with variables instead of `` `mutation {deleteIssue(input: {issueId: "${node_id}"}) {clientMutationId}}` ``
-
 ## Performance Bottlenecks
 
 **Full Issues List Fetched on Startup:**

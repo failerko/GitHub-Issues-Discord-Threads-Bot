@@ -16,7 +16,6 @@ import {
   createIssue,
   createIssueComment,
   deleteComment,
-  deleteIssue,
   discoverIssueTypes,
   discoverProject,
   getIssues,
@@ -360,8 +359,7 @@ export async function handleMessageDelete(params: Message | PartialMessage) {
 export async function handleThreadDelete(params: AnyThreadChannel) {
   if (params.parentId !== config.DISCORD_CHANNEL_ID) return;
 
-  const thread = store.threads.find((item) => item.id === params.id);
-  if (!thread) return;
-
-  deleteIssue(thread);
+  // The GitHub issue is kept. Only the link is dropped, so /sync-issue can
+  // create a new thread for it.
+  store.deleteThread(params.id);
 }

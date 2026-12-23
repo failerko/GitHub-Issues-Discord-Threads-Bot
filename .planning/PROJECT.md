@@ -18,7 +18,6 @@ Every GitHub issue action is reflected in Discord and vice versa — the two pla
 - ✓ GitHub issue lock/unlock → Discord thread lock/unlock — existing
 - ✓ GitHub issue close → Discord thread archive — existing
 - ✓ GitHub issue reopen → Discord thread unarchive — existing
-- ✓ Discord thread deletion → GitHub issue deletion — existing
 - ✓ GitHub issue deletion → Discord thread deletion — existing
 
 ### Active

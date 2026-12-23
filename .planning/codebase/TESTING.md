@@ -50,7 +50,7 @@ npm run test:coverage # Coverage report
    - `handleThreadUpdate()` - Thread state changes (archive/lock)
    - `handleMessageCreate()` - Message creation triggering issue creation
    - `handleMessageDelete()` - Comment deletion from Discord
-   - `handleThreadDelete()` - Thread deletion triggering issue deletion
+   - `handleThreadDelete()` - Thread deletion unlinks the thread, issue is kept
 
 2. **Discord Actions** (`src/discord/discordActions.ts`):
    - `createThread()` - Thread creation in forum channel
@@ -63,7 +63,7 @@ npm run test:coverage # Coverage report
 3. **GitHub Actions** (`src/github/githubActions.ts`):
    - API calls: `lockIssue()`, `unlockIssue()`
    - Issue/comment creation: `createIssue()`, `createIssueComment()`
-   - Issue/comment deletion: `deleteIssue()`, `deleteComment()`
+   - Comment deletion: `deleteComment()`
    - Data retrieval: `getIssues()`, `fillCommentsData()`
    - Helper functions: `getDiscordInfoFromGithubBody()`, `attachmentsToMarkdown()`, `formatIssuesToThreads()`
 

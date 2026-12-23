@@ -32,7 +32,7 @@ This Discord bot serves as a seamless bridge between Discord thread channel and 
 
 #### Deletion Actions
 
--   \[x] Discord Post Deletion -> Initiates the removal of the associated GitHub issue.
+-   Discord Post Deletion -> Intentionally not mirrored. The GitHub issue is kept.
 -   \[x] GitHub Issue Deletion -> Sync deletion actions from GitHub to Discord posts.
 
 #### Attachment Support
