@@ -21,7 +21,7 @@ import client from "./discord";
 // competes for both, so each gets a hard allocation and overflow is skipped
 // with a warning rather than pushing setAvailableTags past the limit and
 // failing the entire sync.
-const TAG_BUDGET = {
+export const TAG_BUDGET = {
   total: 20, // Discord hard limit per forum
   perThread: 5, // Discord hard limit per thread
   types: 3, // Bug / Feature / Task, from GitHub native issue types

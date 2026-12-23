@@ -28,6 +28,7 @@ import {
   lockThread,
 } from "./discordActions";
 import client from "./discord";
+import { resyncThreads } from "./resync";
 
 const syncIssueCommand = new SlashCommandBuilder()
   .setName("sync-issue")
@@ -51,6 +52,13 @@ const syncThreadCommand = new SlashCommandBuilder()
   )
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads);
 
+const resyncCommand = new SlashCommandBuilder()
+  .setName("resync")
+  .setDescription(
+    "Update every linked thread's tags and closed state to match GitHub",
+  )
+  .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads);
+
 export async function registerCommands() {
   const rest = new REST({ version: "10" }).setToken(config.DISCORD_TOKEN);
 
@@ -58,10 +66,14 @@ export async function registerCommands() {
     await rest.put(
       Routes.applicationGuildCommands(client.user!.id, config.DISCORD_GUILD_ID),
       {
-        body: [syncIssueCommand.toJSON(), syncThreadCommand.toJSON()],
+        body: [
+          syncIssueCommand.toJSON(),
+          syncThreadCommand.toJSON(),
+          resyncCommand.toJSON(),
+        ],
       },
     );
-    logger.info("Slash commands: Registered /sync-issue, /sync-thread");
+    logger.info("Slash commands: Registered /sync-issue, /sync-thread, /resync");
   } catch (err) {
     logger.error(
       `Slash commands: Failed to register: ${err instanceof Error ? err.message : "Unknown error"}`,
@@ -232,6 +244,39 @@ export async function handleSyncIssueCommand(
   await interaction.editReply(
     `Synced issue #${issueNumber} with ${filteredComments.length} comment(s): <#${thread.id}>`,
   );
+}
+
+export async function handleResyncCommand(
+  interaction: ChatInputCommandInteraction,
+) {
+  await interaction.deferReply({ ephemeral: true });
+
+  if (store.touchedDuringResync) {
+    await interaction.editReply("A resync is already running.");
+    return;
+  }
+
+  let reply: string;
+  try {
+    const { checked, retagged, closed, failed, missing } =
+      await resyncThreads();
+    reply =
+      `Checked ${checked} thread(s): updated tags on ${retagged}, closed ${closed}.` +
+      (failed ? ` ${failed} could not be updated, see the bot's log.` : "") +
+      (missing
+        ? ` ${missing} thread(s) have no matching issue in the repository and were left alone.`
+        : "");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    logger.error(`Resync failed: ${message}`);
+    reply = `Resync failed: ${message}`;
+  }
+
+  // Discord only accepts replies for 15 minutes, which a large first run can
+  // exceed. The result is in the log either way.
+  await interaction
+    .editReply(reply)
+    .catch(() => logger.warn("Resync: finished too late to reply in Discord"));
 }
 
 async function fetchAllMessages(

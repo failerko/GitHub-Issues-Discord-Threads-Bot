@@ -26,6 +26,8 @@ interface GitIssue {
   node_id: string;
   locked: boolean;
   state: "open" | "closed";
+  labels: { name: string }[];
+  type?: { name: string } | null;
 }
 
 // eslint-disable-next-line no-unused-vars

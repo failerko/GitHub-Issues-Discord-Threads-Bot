@@ -3,6 +3,7 @@ import express from "express";
 import { config } from "../config";
 import { GithubHandlerFunction } from "../interfaces";
 import { logger } from "../logger";
+import { store } from "../store";
 import {
   handleAssigned,
   handleClosed,
@@ -141,6 +142,10 @@ export function initGithub() {
     const event = req.headers["x-github-event"] as string;
     const action = req.body.action as string;
     const key = `${event}.${action}`;
+    const issueNodeId =
+      req.body.issue?.node_id ?? req.body.projects_v2_item?.content_node_id;
+    if (issueNodeId) store.touchedDuringResync?.add(issueNodeId);
+
     const handler = githubHandlers[key];
     if (handler) {
       handler(req).catch((err) =>

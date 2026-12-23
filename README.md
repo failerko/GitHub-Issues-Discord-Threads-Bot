@@ -35,6 +35,10 @@ This Discord bot serves as a seamless bridge between Discord thread channel and 
 -   Discord Post Deletion -> Intentionally not mirrored. The GitHub issue is kept.
 -   \[x] GitHub Issue Deletion -> Sync deletion actions from GitHub to Discord posts.
 
+#### Re-sync
+
+-   \[x] `/resync` -> Updates the tags of every linked thread and closes threads whose issue is closed, using GitHub as the source of truth. Use it after the bot has been offline. Requires Manage Threads.
+
 #### Attachment Support
 
 -   \[x] Supported File Types: png, jpeg

@@ -41,6 +41,7 @@ import {
 } from "./discordActions";
 import {
   registerCommands,
+  handleResyncCommand,
   handleSyncIssueCommand,
   handleSyncThreadCommand,
 } from "./discordCommands";
@@ -170,6 +171,8 @@ export async function handleInteractionCreate(interaction: Interaction) {
     await handleSyncIssueCommand(interaction);
   } else if (interaction.commandName === "sync-thread") {
     await handleSyncThreadCommand(interaction);
+  } else if (interaction.commandName === "resync") {
+    await handleResyncCommand(interaction);
   }
 }
 
