@@ -81,30 +81,32 @@ const regexForDiscordFooter =
  * a thread is deleted and recreated the last footer is the live one. An issue
  * without a footer still has the link in its Discord message header.
  */
-function getLinkedThreadId(body: string | null | undefined) {
+export function getLinkedThreadId(body: string | null | undefined) {
   const lastFooter = [...(body ?? "").matchAll(regexForDiscordFooter)].pop();
   return lastFooter?.[1] ?? getDiscordInfoFromGithubBody(body).id;
 }
 
+export function toThread(issue: GitIssue, id: string): Thread {
+  const { title, body, number, node_id, locked, state } = issue;
+  return {
+    id,
+    title,
+    number,
+    body,
+    node_id,
+    locked,
+    comments: [],
+    appliedTags: [],
+    closed: state === "closed",
+    archived: state === "closed",
+  };
+}
+
 function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
-  const res: Thread[] = [];
-  issues.forEach(({ title, body, number, node_id, locked, state }) => {
-    const id = getLinkedThreadId(body);
-    if (!id) return;
-    res.push({
-      id,
-      title,
-      number,
-      body,
-      node_id,
-      locked,
-      comments: [],
-      appliedTags: [],
-      closed: state === "closed",
-      archived: state === "closed",
-    });
+  return issues.flatMap((issue) => {
+    const id = getLinkedThreadId(issue.body);
+    return id ? [toThread(issue, id)] : [];
   });
-  return res;
 }
 
 export async function lockIssue(thread: Thread) {
@@ -355,7 +357,8 @@ export async function listIssues(since?: Date): Promise<GitIssue[]> {
     per_page: 100,
     ...(since && { since: since.toISOString() }),
   });
-  return issues as GitIssue[];
+  // GitHub lists pull requests as issues too.
+  return (issues as GitIssue[]).filter((issue) => !issue.pull_request);
 }
 
 export async function getIssues() {
@@ -382,7 +385,7 @@ export async function getIssues() {
 // Takes the threads explicitly rather than reading store.threads: the caller
 // assigns the store only after getIssues() resolves, so on startup this used to
 // match every comment against an empty array and record nothing.
-async function fillCommentsData(threads: Thread[]) {
+export async function fillCommentsData(threads: Thread[]) {
   try {
     const comments = await octokit.paginate(
       octokit.rest.issues.listCommentsForRepo,

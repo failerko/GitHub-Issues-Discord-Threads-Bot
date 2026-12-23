@@ -5,8 +5,12 @@ import {
   ThreadChannel,
 } from "discord.js";
 import { config } from "../config";
-import { ProjectColumn, Thread } from "../interfaces";
-import { octokit, repoCredentials } from "../github/githubActions";
+import { GitIssue, ProjectColumn, Thread } from "../interfaces";
+import {
+  getIssueComments,
+  octokit,
+  repoCredentials,
+} from "../github/githubActions";
 import {
   ActionValue,
   Actions,
@@ -154,6 +158,83 @@ export function createImageEmbeds(imageUrls: string[]): EmbedBuilder[] {
   return imageUrls.slice(0, 10).map((url) => new EmbedBuilder().setImage(url));
 }
 
+/**
+ * ThreadUpdate is compared against these fields, so they must start from what
+ * Discord shows. Starting from GitHub's state makes the first event after a
+ * restart look like a user edit, which is then written back to GitHub.
+ */
+export function loadDiscordState(thread: Thread, channel: ThreadChannel) {
+  thread.appliedTags = [...channel.appliedTags];
+  thread.archived = channel.archived;
+  thread.locked = channel.locked;
+}
+
+/** Every post in the forum, open and closed, by thread id. */
+export async function fetchForumThreads(): Promise<Map<string, ThreadChannel>> {
+  const forum = (await client.channels.fetch(
+    config.DISCORD_CHANNEL_ID,
+  )) as ForumChannel;
+
+  const { threads } = await forum.threads.fetchActive();
+  const found = new Map<string, ThreadChannel>(threads);
+
+  let before: Date | undefined;
+  for (;;) {
+    const page = await forum.threads.fetchArchived({ limit: 100, before });
+    page.threads.forEach((thread, id) => found.set(id, thread));
+    // Pages are ordered by when threads were archived, newest first.
+    const oldest = page.threads.last()?.archivedAt;
+    if (!page.hasMore || !oldest) return found;
+    before = oldest;
+  }
+}
+
+/**
+ * Create the thread for an existing issue and replay its comments. Returns the
+ * number of comments replayed, or undefined if the thread could not be created.
+ */
+export async function createThreadForIssue(
+  issue: Pick<GitIssue, "title" | "number" | "node_id" | "user"> & {
+    body?: string | null;
+  },
+  appliedTags: string[],
+  onReplay?: (count: number) => Promise<unknown>,
+): Promise<number | undefined> {
+  await createThread({
+    body: issue.body || "",
+    login: issue.user?.login || "unknown",
+    title: issue.title,
+    appliedTags,
+    node_id: issue.node_id,
+    number: issue.number,
+  });
+  if (!store.threads.some((t) => t.node_id === issue.node_id)) return undefined;
+
+  // Comments that came from Discord carry a link back to it.
+  const comments = (await getIssueComments(issue.number)).filter(
+    (c) => !c.body?.includes("discord.com/channels/"),
+  );
+  if (comments.length > 0) await onReplay?.(comments.length);
+
+  for (const comment of comments) {
+    await createComment({
+      git_id: comment.id,
+      body: comment.body || "",
+      login: comment.user?.login || "unknown",
+      avatar_url:
+        comment.user?.avatar_url ||
+        "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png",
+      node_id: issue.node_id,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return comments.length;
+}
+
+// Issues whose thread is being created, so that a webhook and a resync handling
+// the same issue at once do not create two.
+const creatingThreads = new Set<string>();
+
 export async function createThread({
   body,
   login,
@@ -169,6 +250,9 @@ export async function createThread({
   node_id: string;
   number: number;
 }) {
+  if (creatingThreads.has(node_id)) return;
+  creatingThreads.add(node_id);
+
   try {
     const forum = client.channels.cache.get(
       config.DISCORD_CHANNEL_ID,
@@ -253,8 +337,10 @@ export async function createThread({
     if (thread) info(Actions.Created, thread);
   } catch (err) {
     logger.error(
-      `Failed to create thread: ${err instanceof Error ? err.message : "Unknown error"}`,
+      `Failed to create thread for issue #${number}: ${err instanceof Error ? err.message : "Unknown error"}`,
     );
+  } finally {
+    creatingThreads.delete(node_id);
   }
 }
 

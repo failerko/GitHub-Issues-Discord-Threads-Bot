@@ -26,7 +26,10 @@ interface GitIssue {
   node_id: string;
   locked: boolean;
   state: "open" | "closed";
+  created_at: string;
   labels: { name: string }[];
+  user?: { login: string } | null;
+  pull_request?: unknown; // set when the "issue" is really a pull request
   type?: { name: string } | null;
 }
 
