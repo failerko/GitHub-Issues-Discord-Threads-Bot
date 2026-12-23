@@ -425,7 +425,6 @@ export async function lockThread(node_id: string | undefined) {
   try {
     thread.locked = true;
     if (channel.archived) {
-      thread.lockArchiving = true;
       thread.lockLocking = true;
       await channel.setArchived(false);
       await channel.setLocked(true);
@@ -449,7 +448,6 @@ export async function unlockThread(node_id: string | undefined) {
   try {
     thread.locked = false;
     if (channel.archived) {
-      thread.lockArchiving = true;
       thread.lockLocking = true;
       await channel.setArchived(false);
       await channel.setLocked(false);
@@ -531,7 +529,6 @@ export async function addTagToThread(node_id: string, tagId: string) {
     // Handle archived threads: unarchive, modify, re-archive
     const wasArchived = channel.archived;
     if (wasArchived) {
-      thread.lockArchiving = true;
       await channel.setArchived(false);
     }
 
@@ -577,7 +574,6 @@ export async function removeTagFromThread(node_id: string, tagId: string) {
     // Handle archived threads: unarchive, modify, re-archive
     const wasArchived = channel.archived;
     if (wasArchived) {
-      thread.lockArchiving = true;
       await channel.setArchived(false);
     }
 
@@ -966,7 +962,6 @@ export async function updateKanbanTag(
     // Handle archived threads: unarchive, modify, re-archive
     const wasArchived = channel.archived;
     if (wasArchived) {
-      thread.lockArchiving = true;
       await channel.setArchived(false);
     }
 

@@ -13,7 +13,6 @@ import { config } from "../config";
 import {
   addLabelsToIssue,
   clearIssueType,
-  closeIssue,
   createIssue,
   createIssueComment,
   deleteComment,
@@ -22,7 +21,6 @@ import {
   discoverProject,
   getIssues,
   lockIssue,
-  openIssue,
   removeLabelFromIssue,
   setIssueType,
   setProjectField,
@@ -315,26 +313,17 @@ export async function handleThreadUpdate(
   }
 
   if (thread.locked !== locked && !thread.lockLocking) {
-    if (thread.archived) {
-      thread.lockArchiving = true;
-    }
     thread.locked = locked;
     locked ? lockIssue(thread) : unlockIssue(thread);
   }
   if (thread.archived !== archived) {
-    // Update thread.archived immediately to prevent duplicate events when
-    // two rapid ThreadUpdate events arrive before the setTimeout fires.
     thread.archived = archived;
+    // Archive state is never mirrored to GitHub: Discord archives idle threads
+    // and unarchives them on any message, so neither says anything about the
+    // issue. This only releases the guard that lockThread/unlockThread hold
+    // while they briefly unarchive a thread to change its lock.
     setTimeout(() => {
-      // timeout for fixing discord archived post locking
-      if (thread.lockArchiving) {
-        if (archived) {
-          thread.lockArchiving = false;
-        }
-        thread.lockLocking = false;
-        return;
-      }
-      archived ? closeIssue(thread) : openIssue(thread);
+      thread.lockLocking = false;
     }, 500);
   }
 }

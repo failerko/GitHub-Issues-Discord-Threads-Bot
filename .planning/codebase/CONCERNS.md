@@ -49,7 +49,7 @@
 - Symptoms: When locking an archived thread or archiving a locked thread, the Discord API operations may conflict
 - Files: `src/discord/discordHandlers.ts:96-117`, `src/discord/discordActions.ts:111-145`
 - Trigger: Quickly toggling lock/archive states on a thread; Discord webhook latency
-- Workaround: Current implementation includes `lockArchiving` and `lockLocking` flags to track state
+- Workaround: Current implementation includes the `lockLocking` flag to track state
 
 **Message ID vs Discord ID Mismatch:**
 

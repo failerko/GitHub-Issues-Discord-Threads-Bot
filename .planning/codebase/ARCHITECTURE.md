@@ -96,15 +96,9 @@
 6. Discord message ID stored in `thread.comments` array alongside GitHub comment ID
 7. Logger records action
 
-**Discord Thread Archive → GitHub Issue Close:**
+**Discord Thread Archive/Unarchive:**
 
-1. User archives Discord thread
-2. Discord.js emits `ThreadUpdate` event
-3. `handleThreadUpdate()` detects `archived` state change
-4. Calls `closeIssue()` with thread metadata
-5. GitHub API updates issue state to "closed"
-6. Thread store state updated
-7. Logger records action
+Not mirrored to GitHub. Discord archives threads on inactivity and unarchives them on any message, so neither reflects a decision about the issue. Issue state flows one way, GitHub → Discord.
 
 **State Management:**
 
@@ -115,7 +109,7 @@ The `store` singleton in `src/store.ts` maintains:
   - Cross-system metadata: `comments[]` mapping Discord message IDs to GitHub comment IDs
 - `availableTags[]`: Forum channel tags fetched on client ready
 
-Lock flags (`lockArchiving`, `lockLocking`) prevent race conditions when Discord state changes trigger API calls that might trigger events again.
+The `lockLocking` flag prevents race conditions when Discord state changes trigger API calls that might trigger events again.
 
 ## Key Abstractions
 
@@ -135,8 +129,8 @@ Lock flags (`lockArchiving`, `lockLocking`) prevent race conditions when Discord
 - Pattern: Async functions taking Thread metadata, no return values
 
 **GitHub Actions:**
-- Purpose: API operations on GitHub side (create issue, close, etc.)
-- Examples: `src/github/githubActions.ts` (createIssue, closeIssue, etc.)
+- Purpose: API operations on GitHub side (create issue, lock, etc.)
+- Examples: `src/github/githubActions.ts` (createIssue, lockIssue, etc.)
 - Pattern: Async functions with comprehensive error handling
 
 **Client Wrappers:**
@@ -233,7 +227,7 @@ Environment config validation at startup in `src/config.ts`:
 **Conflict Resolution:**
 
 Two-phase commit pattern with flags:
-- `lockArchiving`, `lockLocking`: Prevent cascading state changes
+- `lockLocking`: Prevents cascading state changes
 - When Discord thread archive/lock triggered, set flag before API call
 - When response event comes back, flag prevents re-syncing same change
 - Timeout mechanism (500ms) ensures proper sequencing

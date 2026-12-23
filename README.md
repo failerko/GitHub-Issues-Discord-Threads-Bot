@@ -27,7 +27,7 @@ This Discord bot serves as a seamless bridge between Discord thread channel and 
 
 #### Open/Close Management
 
--   \[x] Discord Post Open/Close -> Triggers opening or closing of related GitHub issues.
+-   Discord Post Open/Close -> Intentionally not mirrored. Discord closes posts on inactivity and reopens them on any new message, so issues are only closed and reopened on GitHub.
 -   \[x] GitHub Issue Open/Close -> Update Discord post status based on GitHub issue status.
 
 #### Deletion Actions

@@ -10,7 +10,6 @@ interface Thread {
   comments: ThreadComment[];
   archived: boolean | null;
   locked: boolean | null;
-  lockArchiving?: boolean;
   lockLocking?: boolean;
   lockTagging?: boolean;
   lockLabeling?: boolean;

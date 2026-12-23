@@ -473,7 +473,6 @@ export async function handleEdited(req: Request) {
     try {
       const wasArchived = channel.archived;
       if (wasArchived) {
-        thread.lockArchiving = true;
         await channel.setArchived(false);
       }
       await channel.setName(newName);

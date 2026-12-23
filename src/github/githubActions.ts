@@ -93,49 +93,6 @@ function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
   return res;
 }
 
-async function update(issue_number: number, state: "open" | "closed") {
-  try {
-    await octokit.rest.issues.update({
-      ...repoCredentials,
-      issue_number,
-      state,
-    });
-    return true;
-  } catch (err) {
-    return err;
-  }
-}
-
-export async function closeIssue(thread: Thread) {
-  const { number: issue_number } = thread;
-
-  if (!issue_number) {
-    error("Thread does not have an issue number", thread);
-    return;
-  }
-
-  const response = await update(issue_number, "closed");
-  if (response === true) info(Actions.Closed, thread);
-  else if (response instanceof Error)
-    error(`Failed to close issue: ${response.message}`, thread);
-  else error("Failed to close issue due to an unknown error", thread);
-}
-
-export async function openIssue(thread: Thread) {
-  const { number: issue_number } = thread;
-
-  if (!issue_number) {
-    error("Thread does not have an issue number", thread);
-    return;
-  }
-
-  const response = await update(issue_number, "open");
-  if (response === true) info(Actions.Reopened, thread);
-  else if (response instanceof Error)
-    error(`Failed to open issue: ${response.message}`, thread);
-  else error("Failed to open issue due to an unknown error", thread);
-}
-
 export async function lockIssue(thread: Thread) {
   const { number: issue_number } = thread;
   if (!issue_number) {

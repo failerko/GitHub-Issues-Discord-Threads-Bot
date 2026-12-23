@@ -14,7 +14,7 @@
 - Prefix handlers with "handle": `handleThreadCreate()`, `handleMessageCreate()`, `handleClientReady()`
 - Prefix getters with "get": `getThreadChannel()`, `getIssueNodeId()`, `getDiscordUrl()`, `getGithubUrl()`
 - Prefix creators with "create": `createThread()`, `createIssue()`, `createComment()`
-- Verb-noun pattern for action functions: `closeIssue()`, `lockThread()`, `deleteThread()`
+- Verb-noun pattern for action functions: `lockIssue()`, `lockThread()`, `deleteThread()`
 
 **Variables:**
 - camelCase for all variables and constants: `config`, `client`, `store`, `logger`
@@ -111,7 +111,7 @@ try {
 .catch(console.error);
 
 // Guard clauses at function start
-export async function closeIssue(thread: Thread) {
+export async function lockIssue(thread: Thread) {
   const { number: issue_number } = thread;
 
   if (!issue_number) {

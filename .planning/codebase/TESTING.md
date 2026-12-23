@@ -61,7 +61,7 @@ npm run test:coverage # Coverage report
    - `getThreadChannel()` - Channel fetching with cache fallback
 
 3. **GitHub Actions** (`src/github/githubActions.ts`):
-   - API calls: `closeIssue()`, `openIssue()`, `lockIssue()`, `unlockIssue()`
+   - API calls: `lockIssue()`, `unlockIssue()`
    - Issue/comment creation: `createIssue()`, `createIssueComment()`
    - Issue/comment deletion: `deleteIssue()`, `deleteComment()`
    - Data retrieval: `getIssues()`, `fillCommentsData()`
@@ -129,7 +129,7 @@ jest.mock("@octokit/rest", () => ({
 
 1. **Thread State Synchronization** (`discordHandlers.ts` lines 89-117):
    - Complex logic for archive/lock with 500ms timeout
-   - Flags to prevent cascading updates: `lockArchiving`, `lockLocking`
+   - Flag to prevent cascading updates: `lockLocking`
    - Requires simulating Discord event timing
 
 2. **Async Promise Chains** (`discordActions.ts`):
