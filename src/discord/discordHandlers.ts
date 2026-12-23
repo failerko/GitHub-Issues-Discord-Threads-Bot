@@ -35,6 +35,7 @@ import {
   pruneOrphanTags,
   resetOpinionatedTags,
   enrichThreadAfterIssueCreation,
+  loadDiscordState,
   matchBotEdit,
   sameTags,
   TYPE_TAG_NAMES,
@@ -46,17 +47,6 @@ import {
   handleSyncThreadCommand,
 } from "./discordCommands";
 import { startAutoResync } from "./resync";
-
-/**
- * ThreadUpdate is compared against these fields, so they must start from what
- * Discord shows. Starting from GitHub's state makes the first event after a
- * restart look like a user edit, which is then written back to GitHub.
- */
-function loadDiscordState(thread: Thread, channel: ThreadChannel) {
-  thread.appliedTags = [...channel.appliedTags];
-  thread.archived = channel.archived;
-  thread.locked = channel.locked;
-}
 
 export async function handleClientReady(client: Client) {
   logger.info(`Logged in as ${client.user?.tag}!`);
@@ -339,7 +329,7 @@ export async function handleMessageCreate(params: Message) {
 
   if (!thread) return;
 
-  if (!thread.body) {
+  if (!thread.number) {
     await createIssue(thread, params);
     await enrichThreadAfterIssueCreation(thread);
   } else {

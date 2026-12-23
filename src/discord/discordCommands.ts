@@ -15,20 +15,18 @@ import {
   createIssue,
   createIssueComment,
   getIssue,
-  getIssueComments,
 } from "../github/githubActions";
 import { logger } from "../logger";
 import { store } from "../store";
 import {
   archiveThread,
-  createComment,
-  createThread,
+  createThreadForIssue,
   enrichThreadAfterIssueCreation,
   fallbackTagId,
   lockThread,
 } from "./discordActions";
 import client from "./discord";
-import { resyncThreads } from "./resync";
+import { describeResync, resyncThreads } from "./resync";
 
 const syncIssueCommand = new SlashCommandBuilder()
   .setName("sync-issue")
@@ -55,7 +53,14 @@ const syncThreadCommand = new SlashCommandBuilder()
 const resyncCommand = new SlashCommandBuilder()
   .setName("resync")
   .setDescription(
-    "Update every linked thread's tags and closed state to match GitHub",
+    "Update threads to match GitHub, and create threads the bot missed",
+  )
+  .addBooleanOption((option) =>
+    option
+      .setName("backlog")
+      .setDescription(
+        "Also create threads for open issues from before the bot was added",
+      ),
   )
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads);
 
@@ -189,47 +194,15 @@ export async function handleSyncIssueCommand(
 
   // Create Discord thread
   await interaction.editReply(`Creating thread for issue #${issueNumber}...`);
-  await createThread({
-    body: issue.body || "",
-    login: issue.user?.login || "unknown",
-    title: issue.title,
-    appliedTags,
-    node_id: issue.node_id,
-    number: issue.number,
-  });
-
-  // Find the newly created thread in store
+  const replayed = await createThreadForIssue(issue, appliedTags, (count) =>
+    interaction.editReply(`Replaying ${count} comment(s)...`),
+  );
   const thread = store.threads.find((t) => t.node_id === issue.node_id);
-  if (!thread) {
+  if (!thread || replayed === undefined) {
     await interaction.editReply(
       `Failed to create thread for issue #${issueNumber}.`,
     );
     return;
-  }
-
-  // Fetch and replay comments
-  const comments = await getIssueComments(issueNumber);
-  const filteredComments = comments.filter(
-    (c) => !c.body?.includes("discord.com/channels/"),
-  );
-
-  if (filteredComments.length > 0) {
-    await interaction.editReply(
-      `Replaying ${filteredComments.length} comment(s)...`,
-    );
-
-    for (const comment of filteredComments) {
-      await createComment({
-        git_id: comment.id,
-        body: comment.body || "",
-        login: comment.user?.login || "unknown",
-        avatar_url:
-          comment.user?.avatar_url ||
-          "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png",
-        node_id: issue.node_id,
-      });
-      await delay(1000);
-    }
   }
 
   // Archive if closed, lock if locked
@@ -242,7 +215,7 @@ export async function handleSyncIssueCommand(
   }
 
   await interaction.editReply(
-    `Synced issue #${issueNumber} with ${filteredComments.length} comment(s): <#${thread.id}>`,
+    `Synced issue #${issueNumber} with ${replayed} comment(s): <#${thread.id}>`,
   );
 }
 
@@ -258,14 +231,8 @@ export async function handleResyncCommand(
 
   let reply: string;
   try {
-    const { checked, retagged, closed, failed, missing } =
-      await resyncThreads();
-    reply =
-      `Checked ${checked} thread(s): updated tags on ${retagged}, closed ${closed}.` +
-      (failed ? ` ${failed} could not be updated, see the bot's log.` : "") +
-      (missing
-        ? ` ${missing} thread(s) have no matching issue in the repository and were left alone.`
-        : "");
+    const includeBacklog = interaction.options.getBoolean("backlog") ?? false;
+    reply = describeResync(await resyncThreads({ includeBacklog }));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     logger.error(`Resync failed: ${message}`);

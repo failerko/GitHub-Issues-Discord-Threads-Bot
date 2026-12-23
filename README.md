@@ -37,7 +37,7 @@ This Discord bot serves as a seamless bridge between Discord thread channel and 
 
 #### Re-sync
 
--   \[x] `/resync` -> Updates the tags of every linked thread and closes threads whose issue is closed, using GitHub as the source of truth. Requires Manage Threads.
+-   \[x] `/resync` -> Makes the forum match GitHub: fixes tags, closes threads whose issue is closed, finds threads that lost their link, and creates threads for open issues the bot missed. `backlog:True` also creates threads for open issues from before the bot was added. Requires Manage Threads.
 -   \[x] Automatic -> Runs a full re-sync when the bot starts, then every 24 hours for issues that changed since the last run.
 
 #### Attachment Support
