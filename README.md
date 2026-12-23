@@ -27,13 +27,17 @@ This Discord bot serves as a seamless bridge between Discord thread channel and 
 
 #### Open/Close Management
 
--   \[x] Discord Post Open/Close -> Triggers opening or closing of related GitHub issues.
+-   Discord Post Open/Close -> Intentionally not mirrored. Discord closes posts on inactivity and reopens them on any new message, so issues are only closed and reopened on GitHub.
 -   \[x] GitHub Issue Open/Close -> Update Discord post status based on GitHub issue status.
 
 #### Deletion Actions
 
--   \[x] Discord Post Deletion -> Initiates the removal of the associated GitHub issue.
+-   Discord Post Deletion -> Intentionally not mirrored. The GitHub issue is kept.
 -   \[x] GitHub Issue Deletion -> Sync deletion actions from GitHub to Discord posts.
+
+#### Re-sync
+
+-   \[x] `/resync` -> Updates the tags of every linked thread and closes threads whose issue is closed, using GitHub as the source of truth. Use it after the bot has been offline. Requires Manage Threads.
 
 #### Attachment Support
 

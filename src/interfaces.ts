@@ -8,13 +8,10 @@ interface Thread {
   body?: string;
   node_id?: string;
   comments: ThreadComment[];
+  closed?: boolean; // GitHub issue state; an open issue's thread can still be archived
   archived: boolean | null;
   locked: boolean | null;
-  lockArchiving?: boolean;
   lockLocking?: boolean;
-  lockTagging?: boolean;
-  lockLabeling?: boolean;
-  lockBoard?: boolean;
 }
 
 interface ThreadComment {
@@ -29,6 +26,8 @@ interface GitIssue {
   node_id: string;
   locked: boolean;
   state: "open" | "closed";
+  labels: { name: string }[];
+  type?: { name: string } | null;
 }
 
 // eslint-disable-next-line no-unused-vars

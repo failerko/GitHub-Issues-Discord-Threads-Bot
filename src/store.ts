@@ -21,6 +21,9 @@ class Store {
   priorityColumns: ProjectColumn[] = [];
   priorityTagMap: Map<string, string> = new Map();
 
+  // Issues GitHub sent events for while a resync runs; unset otherwise.
+  touchedDuringResync?: Set<string>;
+
   deleteThread(id: string | undefined) {
     const index = this.threads.findIndex((obj) => obj.id === id);
     if (index !== -1) {

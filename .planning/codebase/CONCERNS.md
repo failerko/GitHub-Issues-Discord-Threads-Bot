@@ -49,7 +49,7 @@
 - Symptoms: When locking an archived thread or archiving a locked thread, the Discord API operations may conflict
 - Files: `src/discord/discordHandlers.ts:96-117`, `src/discord/discordActions.ts:111-145`
 - Trigger: Quickly toggling lock/archive states on a thread; Discord webhook latency
-- Workaround: Current implementation includes `lockArchiving` and `lockLocking` flags to track state
+- Workaround: Current implementation includes the `lockLocking` flag to track state
 
 **Message ID vs Discord ID Mismatch:**
 
@@ -98,15 +98,6 @@
 - Recommendations:
   - Use type guards instead of type assertions
   - Enable `noImplicitAny` and `noUncheckedIndexedAccess` in tsconfig
-
-**SQL Injection-like Vulnerability in GraphQL Query:**
-
-- Risk: Direct string interpolation in GraphQL mutation without escaping
-- Files: `src/github/githubActions.ts:261`
-- Current mitigation: Only uses node_id from internal state, but still poor practice
-- Recommendations:
-  - Use proper GraphQL variables instead of string interpolation
-  - Example: Use graphql template with variables instead of `` `mutation {deleteIssue(input: {issueId: "${node_id}"}) {clientMutationId}}` ``
 
 ## Performance Bottlenecks
 

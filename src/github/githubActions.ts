@@ -73,10 +73,23 @@ export function getDiscordInfoFromGithubBody(body: string | null | undefined) {
   return { channelId, id };
 }
 
+const regexForDiscordFooter =
+  /\[View on Discord\]\(https:\/\/discord\.com\/channels\/\d+\/(\d+)\/\d+\)/g;
+
+/**
+ * Find the thread an issue is linked to. Every sync appends a footer, so after
+ * a thread is deleted and recreated the last footer is the live one. An issue
+ * without a footer still has the link in its Discord message header.
+ */
+function getLinkedThreadId(body: string | null | undefined) {
+  const lastFooter = [...(body ?? "").matchAll(regexForDiscordFooter)].pop();
+  return lastFooter?.[1] ?? getDiscordInfoFromGithubBody(body).id;
+}
+
 function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
   const res: Thread[] = [];
   issues.forEach(({ title, body, number, node_id, locked, state }) => {
-    const { id } = getDiscordInfoFromGithubBody(body);
+    const id = getLinkedThreadId(body);
     if (!id) return;
     res.push({
       id,
@@ -87,53 +100,11 @@ function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
       locked,
       comments: [],
       appliedTags: [],
+      closed: state === "closed",
       archived: state === "closed",
     });
   });
   return res;
-}
-
-async function update(issue_number: number, state: "open" | "closed") {
-  try {
-    await octokit.rest.issues.update({
-      ...repoCredentials,
-      issue_number,
-      state,
-    });
-    return true;
-  } catch (err) {
-    return err;
-  }
-}
-
-export async function closeIssue(thread: Thread) {
-  const { number: issue_number } = thread;
-
-  if (!issue_number) {
-    error("Thread does not have an issue number", thread);
-    return;
-  }
-
-  const response = await update(issue_number, "closed");
-  if (response === true) info(Actions.Closed, thread);
-  else if (response instanceof Error)
-    error(`Failed to close issue: ${response.message}`, thread);
-  else error("Failed to close issue due to an unknown error", thread);
-}
-
-export async function openIssue(thread: Thread) {
-  const { number: issue_number } = thread;
-
-  if (!issue_number) {
-    error("Thread does not have an issue number", thread);
-    return;
-  }
-
-  const response = await update(issue_number, "open");
-  if (response === true) info(Actions.Reopened, thread);
-  else if (response instanceof Error)
-    error(`Failed to open issue: ${response.message}`, thread);
-  else error("Failed to open issue due to an unknown error", thread);
 }
 
 export async function lockIssue(thread: Thread) {
@@ -269,27 +240,6 @@ export async function createIssueComment(thread: Thread, params: Message) {
   }
 }
 
-export async function deleteIssue(thread: Thread) {
-  const { node_id } = thread;
-  if (!node_id) {
-    error("Thread does not have a node ID", thread);
-    return;
-  }
-
-  try {
-    await octokit.graphql(
-      `mutation {deleteIssue(input: {issueId: "${node_id}"}) {clientMutationId}}`,
-    );
-    info(Actions.Deleted, thread);
-  } catch (err) {
-    if (err instanceof Error) {
-      error(`Error deleting issue: ${err.message}`, thread);
-    } else {
-      error("Error deleting issue due to an unknown error", thread);
-    }
-  }
-}
-
 export async function deleteComment(thread: Thread, comment_id: number) {
   try {
     await octokit.rest.issues.deleteComment({
@@ -394,18 +344,23 @@ export async function getIssueComments(issueNumber: number) {
   }
 }
 
+export async function listIssues(): Promise<GitIssue[]> {
+  // Must paginate: the default page size is 30, so on any repository with
+  // more issues than that the older thread-to-issue links are never loaded
+  // and every handler that looks a thread up in the store silently no-ops.
+  const issues = await octokit.paginate(octokit.rest.issues.listForRepo, {
+    ...repoCredentials,
+    state: "all",
+    per_page: 100,
+  });
+  return issues as GitIssue[];
+}
+
 export async function getIssues() {
   try {
-    // Must paginate: the default page size is 30, so on any repository with
-    // more issues than that the older thread-to-issue links are never loaded
-    // and every handler that looks a thread up in the store silently no-ops.
-    const issues = await octokit.paginate(octokit.rest.issues.listForRepo, {
-      ...repoCredentials,
-      state: "all",
-      per_page: 100,
-    });
+    const issues = await listIssues();
 
-    const threads = formatIssuesToThreads(issues as GitIssue[]);
+    const threads = formatIssuesToThreads(issues);
     await fillCommentsData(threads);
 
     logger.info(
@@ -631,6 +586,75 @@ export async function setProjectField(
     );
     return false;
   }
+}
+
+export interface BoardFields {
+  status?: string;
+  priority?: string;
+}
+
+/**
+ * Status and Priority of every issue on the synced project, by issue node id.
+ * Includes items archived from the board, which is where Done items often end up.
+ */
+export async function getBoardFields(): Promise<Map<string, BoardFields>> {
+  const fields = new Map<string, BoardFields>();
+  if (!store.projectId) return fields;
+
+  let after: string | null = null;
+  do {
+    const response: {
+      node?: {
+        items?: {
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          nodes: {
+            content?: { id?: string };
+            fieldValues: { nodes: { name?: string; field?: { id?: string } }[] };
+          }[];
+        };
+      };
+    } = await octokit.graphql(
+      `query($projectId: ID!, $after: String) {
+        node(id: $projectId) {
+          ... on ProjectV2 {
+            items(first: 100, after: $after, archivedStates: [ARCHIVED, NOT_ARCHIVED]) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                content { ... on Issue { id } }
+                fieldValues(first: 50) {
+                  nodes {
+                    ... on ProjectV2ItemFieldSingleSelectValue {
+                      name
+                      field { ... on ProjectV2SingleSelectField { id } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }`,
+      { projectId: store.projectId, after },
+    );
+
+    const items = response.node?.items;
+    if (!items) throw new Error("GitHub returned no items for the project");
+
+    for (const item of items.nodes) {
+      if (!item.content?.id) continue;
+      const valueOf = (fieldId: string | undefined) =>
+        fieldId
+          ? item.fieldValues.nodes.find((v) => v.field?.id === fieldId)?.name
+          : undefined;
+      fields.set(item.content.id, {
+        status: valueOf(store.statusFieldId),
+        priority: valueOf(store.priorityFieldId),
+      });
+    }
+    after = items.pageInfo.hasNextPage ? items.pageInfo.endCursor : null;
+  } while (after);
+
+  return fields;
 }
 
 export async function discoverProject(): Promise<{

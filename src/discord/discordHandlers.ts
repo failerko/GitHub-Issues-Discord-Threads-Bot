@@ -13,16 +13,13 @@ import { config } from "../config";
 import {
   addLabelsToIssue,
   clearIssueType,
-  closeIssue,
   createIssue,
   createIssueComment,
   deleteComment,
-  deleteIssue,
   discoverIssueTypes,
   discoverProject,
   getIssues,
   lockIssue,
-  openIssue,
   removeLabelFromIssue,
   setIssueType,
   setProjectField,
@@ -38,13 +35,27 @@ import {
   pruneOrphanTags,
   resetOpinionatedTags,
   enrichThreadAfterIssueCreation,
+  matchBotEdit,
+  sameTags,
   TYPE_TAG_NAMES,
 } from "./discordActions";
 import {
   registerCommands,
+  handleResyncCommand,
   handleSyncIssueCommand,
   handleSyncThreadCommand,
 } from "./discordCommands";
+
+/**
+ * ThreadUpdate is compared against these fields, so they must start from what
+ * Discord shows. Starting from GitHub's state makes the first event after a
+ * restart look like a user edit, which is then written back to GitHub.
+ */
+function loadDiscordState(thread: Thread, channel: ThreadChannel) {
+  thread.appliedTags = [...channel.appliedTags];
+  thread.archived = channel.archived;
+  thread.locked = channel.locked;
+}
 
 export async function handleClientReady(client: Client) {
   logger.info(`Logged in as ${client.user?.tag}!`);
@@ -58,6 +69,7 @@ export async function handleClientReady(client: Client) {
       | undefined;
     if (cachedChannel) {
       cachedChannel.messages.cache.forEach((message) => message.id);
+      loadDiscordState(thread, cachedChannel);
       return thread; // Returning thread as valid
     } else {
       try {
@@ -65,6 +77,7 @@ export async function handleClientReady(client: Client) {
           thread.id,
         )) as ThreadChannel;
         channel.messages.cache.forEach((message) => message.id);
+        loadDiscordState(thread, channel);
         return thread; // Returning thread as valid
       } catch (error) {
         return; // Marking thread as invalid
@@ -158,6 +171,8 @@ export async function handleInteractionCreate(interaction: Interaction) {
     await handleSyncIssueCommand(interaction);
   } else if (interaction.commandName === "sync-thread") {
     await handleSyncThreadCommand(interaction);
+  } else if (interaction.commandName === "resync") {
+    await handleResyncCommand(interaction);
   }
 }
 
@@ -187,12 +202,6 @@ export async function handleChannelUpdate(
   if (params.type === 15) {
     store.availableTags = params.availableTags;
   }
-}
-
-
-function arraysEqual(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((val, idx) => val === b[idx]);
 }
 
 /** Reverse-lookup a tag id to its name in the given map. */
@@ -239,13 +248,8 @@ async function pushTagChangesToGithub(
     const option = columns.find((c) => c.name === addedName);
     if (!option) continue;
 
-    thread.lockBoard = true;
     const ok = await setProjectField(thread.node_id, fieldId, option.id);
-    if (ok) {
-      logger.info(`${field}: set to "${addedName}" from Discord`);
-    } else {
-      thread.lockBoard = false;
-    }
+    if (ok) logger.info(`${field}: set to "${addedName}" from Discord`);
   }
 
   // --- Labels and issue types
@@ -262,18 +266,15 @@ async function pushTagChangesToGithub(
   const removedLabels = removedNames.filter((n) => !TYPE_TAG_NAMES.has(n));
 
   if (addedLabels.length > 0) {
-    thread.lockLabeling = true;
     await addLabelsToIssue(thread, addedLabels);
   }
   if (removedLabels.length > 0) {
-    thread.lockLabeling = true;
     for (const label of removedLabels) {
       await removeLabelFromIssue(thread, label);
     }
   }
 
   for (const typeName of addedTypes) {
-    thread.lockLabeling = true;
     await setIssueType(thread, typeName);
   }
   // Switching type means adding the new tag before removing the old, so only
@@ -284,7 +285,6 @@ async function pushTagChangesToGithub(
       return name !== undefined && TYPE_TAG_NAMES.has(name);
     });
     if (!hasRemainingType) {
-      thread.lockLabeling = true;
       await clearIssueType(thread);
     }
   }
@@ -303,38 +303,26 @@ export async function handleThreadUpdate(
   // --- Tag change detection ---
   const oldTags = thread.appliedTags;
   const currentTags = [...newThread.appliedTags];
+  const botEdit = matchBotEdit(id, currentTags);
 
-  if (!thread.lockTagging && !arraysEqual(oldTags, currentTags)) {
+  // An older bot edit is a late event: the thread has moved on since.
+  if (botEdit !== "older" && !sameTags(oldTags, currentTags)) {
     thread.appliedTags = currentTags;
-    await pushTagChangesToGithub(thread, oldTags, currentTags);
-  }
-
-  if (thread.lockTagging) {
-    thread.lockTagging = false;
-    thread.appliedTags = currentTags;
+    if (!botEdit) await pushTagChangesToGithub(thread, oldTags, currentTags);
   }
 
   if (thread.locked !== locked && !thread.lockLocking) {
-    if (thread.archived) {
-      thread.lockArchiving = true;
-    }
     thread.locked = locked;
     locked ? lockIssue(thread) : unlockIssue(thread);
   }
   if (thread.archived !== archived) {
-    // Update thread.archived immediately to prevent duplicate events when
-    // two rapid ThreadUpdate events arrive before the setTimeout fires.
     thread.archived = archived;
+    // Archive state is never mirrored to GitHub: Discord archives idle threads
+    // and unarchives them on any message, so neither says anything about the
+    // issue. This only releases the guard that lockThread/unlockThread hold
+    // while they briefly unarchive a thread to change its lock.
     setTimeout(() => {
-      // timeout for fixing discord archived post locking
-      if (thread.lockArchiving) {
-        if (archived) {
-          thread.lockArchiving = false;
-        }
-        thread.lockLocking = false;
-        return;
-      }
-      archived ? closeIssue(thread) : openIssue(thread);
+      thread.lockLocking = false;
     }, 500);
   }
 }
@@ -371,8 +359,7 @@ export async function handleMessageDelete(params: Message | PartialMessage) {
 export async function handleThreadDelete(params: AnyThreadChannel) {
   if (params.parentId !== config.DISCORD_CHANNEL_ID) return;
 
-  const thread = store.threads.find((item) => item.id === params.id);
-  if (!thread) return;
-
-  deleteIssue(thread);
+  // The GitHub issue is kept. Only the link is dropped, so /sync-issue can
+  // create a new thread for it.
+  store.deleteThread(params.id);
 }
