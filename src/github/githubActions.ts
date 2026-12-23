@@ -73,10 +73,23 @@ export function getDiscordInfoFromGithubBody(body: string | null | undefined) {
   return { channelId, id };
 }
 
+const regexForDiscordFooter =
+  /\[View on Discord\]\(https:\/\/discord\.com\/channels\/\d+\/(\d+)\/\d+\)/g;
+
+/**
+ * Find the thread an issue is linked to. Every sync appends a footer, so after
+ * a thread is deleted and recreated the last footer is the live one. An issue
+ * without a footer still has the link in its Discord message header.
+ */
+function getLinkedThreadId(body: string | null | undefined) {
+  const lastFooter = [...(body ?? "").matchAll(regexForDiscordFooter)].pop();
+  return lastFooter?.[1] ?? getDiscordInfoFromGithubBody(body).id;
+}
+
 function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
   const res: Thread[] = [];
   issues.forEach(({ title, body, number, node_id, locked, state }) => {
-    const { id } = getDiscordInfoFromGithubBody(body);
+    const id = getLinkedThreadId(body);
     if (!id) return;
     res.push({
       id,
