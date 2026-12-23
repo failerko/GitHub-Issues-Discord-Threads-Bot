@@ -8,7 +8,9 @@ import {
   fallbackTagId,
   getThreadChannel,
   lockThread,
+  queueThreadEdit,
   removeTagFromThread,
+  replaceGroupTag,
   sendActivityMessage,
   sendActivityMessageByNumber,
   TYPE_TAG_NAMES,
@@ -90,11 +92,15 @@ export async function handleCreated(req: Request) {
 
 export async function handleClosed(req: Request) {
   const node_id = await getIssueNodeId(req);
+  const thread = store.threads.find((t) => t.node_id === node_id);
+  if (thread) thread.closed = true;
   archiveThread(node_id);
 }
 
 export async function handleReopened(req: Request) {
   const node_id = await getIssueNodeId(req);
+  const thread = store.threads.find((t) => t.node_id === node_id);
+  if (thread) thread.closed = false;
   unarchiveThread(node_id);
 }
 
@@ -121,28 +127,13 @@ export async function handleTyped(req: Request) {
   const thread = store.threads.find((t) => t.node_id === node_id);
   if (!thread) return;
 
-  // Echo suppression: skip if this type change was initiated by the bot
-  if (thread.lockLabeling) {
-    thread.lockLabeling = false;
-    return;
-  }
-
   const newTagId = store.tagMap.get(issueType.name);
   if (!newTagId) return;
 
-  // Add new type tag first, then remove old ones (add-first avoids the
-  // "cannot remove last tag" guard when the old type is the only tag)
-  await addTagToThread(node_id, newTagId);
-
-  for (const [name, tagId] of store.tagMap.entries()) {
-    if (
-      TYPE_TAG_NAMES.has(name) &&
-      tagId !== newTagId &&
-      thread.appliedTags.includes(tagId)
-    ) {
-      await removeTagFromThread(node_id, tagId);
-    }
-  }
+  const typeTagIds = new Set(
+    [...store.tagMap].filter(([n]) => TYPE_TAG_NAMES.has(n)).map(([, id]) => id),
+  );
+  await replaceGroupTag(node_id, newTagId, typeTagIds, "type");
 }
 
 export async function handleUntyped(req: Request) {
@@ -151,12 +142,6 @@ export async function handleUntyped(req: Request) {
 
   const thread = store.threads.find((t) => t.node_id === node_id);
   if (!thread) return;
-
-  // Echo suppression: skip if this type change was initiated by the bot
-  if (thread.lockLabeling) {
-    thread.lockLabeling = false;
-    return;
-  }
 
   // Determine the old type name from webhook changes payload
   const oldTypeName = req.body.changes?.type?.from?.name;
@@ -179,12 +164,6 @@ export async function handleLabeled(req: Request) {
   const thread = store.threads.find((t) => t.node_id === node_id);
   if (!thread) return;
 
-  // Echo suppression: skip if this label change was initiated by the bot
-  if (thread.lockLabeling) {
-    thread.lockLabeling = false;
-    return;
-  }
-
   // Only sync opinionated tags -- silently ignore non-opinionated labels
   const tagId = store.tagMap.get(label.name);
   if (!tagId) return;
@@ -202,12 +181,6 @@ export async function handleUnlabeled(req: Request) {
 
   const thread = store.threads.find((t) => t.node_id === node_id);
   if (!thread) return;
-
-  // Echo suppression: skip if this label change was initiated by the bot
-  if (thread.lockLabeling) {
-    thread.lockLabeling = false;
-    return;
-  }
 
   // Only sync opinionated tags -- silently ignore non-opinionated labels
   const tagId = store.tagMap.get(label.name);
@@ -470,21 +443,23 @@ export async function handleEdited(req: Request) {
         ? newTitle.slice(0, maxBase) + suffix
         : newTitle + suffix;
 
-    try {
-      const wasArchived = channel.archived;
-      if (wasArchived) {
-        await channel.setArchived(false);
+    await queueThreadEdit(thread.id, async () => {
+      try {
+        const wasArchived = channel.archived;
+        if (wasArchived) {
+          await channel.setArchived(false);
+        }
+        await channel.setName(newName);
+        thread.title = newName;
+        if (wasArchived) {
+          await channel.setArchived(true);
+        }
+      } catch (err) {
+        logger.warn(
+          `Failed to rename thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+        );
       }
-      await channel.setName(newName);
-      thread.title = newName;
-      if (wasArchived) {
-        await channel.setArchived(true);
-      }
-    } catch (err) {
-      logger.warn(
-        `Failed to rename thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-      );
-    }
+    });
   }
 }
 
@@ -526,17 +501,6 @@ export async function handleProjectItemEdited(req: Request) {
   // Guard: Status was cleared (moved to no column)
   if (!newColumnName) return;
 
-  // Echo suppression: this change originated from a Discord tag edit, which
-  // already applied the tag locally. Re-applying it would be harmless but the
-  // resulting ThreadUpdate would look like a fresh edit and push back again.
-  const originThread = store.threads.find(
-    (t) => t.node_id === contentNodeId,
-  );
-  if (originThread?.lockBoard) {
-    originThread.lockBoard = false;
-    return;
-  }
-
   logger.info(
     `${field_name}: Issue moved from "${oldColumnName || "(none)"}" to "${newColumnName}"`,
   );
@@ -544,7 +508,6 @@ export async function handleProjectItemEdited(req: Request) {
   if (fieldKey === "priority") {
     await updateKanbanTag(
       contentNodeId,
-      oldColumnName,
       newColumnName,
       store.priorityTagMap,
       "Priority",
@@ -552,7 +515,7 @@ export async function handleProjectItemEdited(req: Request) {
     return;
   }
 
-  await updateKanbanTag(contentNodeId, oldColumnName, newColumnName);
+  await updateKanbanTag(contentNodeId, newColumnName);
 
   // If moved to "Done" column, archive the thread
   if (newColumnName.toLowerCase() === "done") {

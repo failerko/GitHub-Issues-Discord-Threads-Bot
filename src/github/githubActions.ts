@@ -100,6 +100,7 @@ function formatIssuesToThreads(issues: GitIssue[]): Thread[] {
       locked,
       comments: [],
       appliedTags: [],
+      closed: state === "closed",
       archived: state === "closed",
     });
   });

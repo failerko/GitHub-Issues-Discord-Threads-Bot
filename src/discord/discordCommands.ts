@@ -222,6 +222,7 @@ export async function handleSyncIssueCommand(
 
   // Archive if closed, lock if locked
   if (issue.state === "closed") {
+    thread.closed = true;
     await archiveThread(issue.node_id);
   }
   if (issue.locked) {

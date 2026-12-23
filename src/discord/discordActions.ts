@@ -305,6 +305,7 @@ export async function createComment({
           webhook.delete("Cleanup");
 
           info(Actions.Commented, thread);
+          return rearchiveIfClosed(thread, channel);
         })
         .catch(console.error);
     })
@@ -350,6 +351,7 @@ export async function sendActivityMessage({
     await webhook.delete("Cleanup");
 
     info(Actions.Referenced, thread);
+    await rearchiveIfClosed(thread, channel);
   } catch (err) {
     logger.warn(
       `Failed to send activity message to thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
@@ -388,80 +390,130 @@ export async function sendActivityMessageByNumber({
   });
 }
 
+/**
+ * Run edits to one thread one at a time. GitHub sends related events together
+ * (closed + moved to Done), and Discord rejects an edit to a thread that another
+ * handler has just archived.
+ */
+const threadQueues = new Map<string, Promise<unknown>>();
+export function queueThreadEdit<T>(
+  threadId: string,
+  edit: () => Promise<T>,
+): Promise<T> {
+  const run = (threadQueues.get(threadId) ?? Promise.resolve()).then(edit);
+  const settled = run
+    .catch(() => undefined)
+    .then(() => {
+      if (threadQueues.get(threadId) === settled) threadQueues.delete(threadId);
+    });
+  threadQueues.set(threadId, settled);
+  return run;
+}
+
+/** Posting in a thread unarchives it, so put a closed issue's thread back. */
+async function rearchiveIfClosed(
+  thread: Thread,
+  channel: ThreadChannel<boolean>,
+) {
+  if (!thread.closed) return;
+  await queueThreadEdit(thread.id, async () => {
+    try {
+      // Not checking channel.archived: the cache may not show the unarchive yet.
+      await channel.setArchived(true);
+    } catch (err) {
+      logger.warn(
+        `Failed to re-archive thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
+    }
+  });
+}
+
 export async function archiveThread(node_id: string | undefined) {
   const { thread, channel } = await getThreadChannel(node_id);
-  if (!thread || !channel || channel.archived) return;
+  if (!thread || !channel) return;
 
-  try {
-    await channel.setArchived(true);
-    thread.archived = true;
-    info(Actions.Closed, thread);
-  } catch (err) {
-    logger.warn(
-      `Failed to archive thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+  await queueThreadEdit(thread.id, async () => {
+    if (channel.archived) return;
+    try {
+      await channel.setArchived(true);
+      thread.archived = true;
+      info(Actions.Closed, thread);
+    } catch (err) {
+      logger.warn(
+        `Failed to archive thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
+    }
+  });
 }
 
 export async function unarchiveThread(node_id: string | undefined) {
   const { thread, channel } = await getThreadChannel(node_id);
-  if (!thread || !channel || !channel.archived) return;
+  if (!thread || !channel) return;
 
-  try {
-    await channel.setArchived(false);
-    thread.archived = false;
-    info(Actions.Reopened, thread);
-  } catch (err) {
-    logger.warn(
-      `Failed to unarchive thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+  await queueThreadEdit(thread.id, async () => {
+    if (!channel.archived) return;
+    try {
+      await channel.setArchived(false);
+      thread.archived = false;
+      info(Actions.Reopened, thread);
+    } catch (err) {
+      logger.warn(
+        `Failed to unarchive thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
+    }
+  });
 }
 
 export async function lockThread(node_id: string | undefined) {
   const { thread, channel } = await getThreadChannel(node_id);
-  if (!thread || !channel || channel.locked) return;
+  if (!thread || !channel) return;
 
-  try {
-    thread.locked = true;
-    if (channel.archived) {
-      thread.lockLocking = true;
-      await channel.setArchived(false);
-      await channel.setLocked(true);
-      await channel.setArchived(true);
-    } else {
-      await channel.setLocked(true);
+  await queueThreadEdit(thread.id, async () => {
+    if (channel.locked) return;
+    try {
+      thread.locked = true;
+      if (channel.archived) {
+        thread.lockLocking = true;
+        await channel.setArchived(false);
+        await channel.setLocked(true);
+        await channel.setArchived(true);
+      } else {
+        await channel.setLocked(true);
+      }
+      info(Actions.Locked, thread);
+    } catch (err) {
+      thread.locked = false; // Revert on failure
+      logger.warn(
+        `Failed to lock thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
     }
-    info(Actions.Locked, thread);
-  } catch (err) {
-    thread.locked = false; // Revert on failure
-    logger.warn(
-      `Failed to lock thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+  });
 }
 
 export async function unlockThread(node_id: string | undefined) {
   const { thread, channel } = await getThreadChannel(node_id);
-  if (!thread || !channel || !channel.locked) return;
+  if (!thread || !channel) return;
 
-  try {
-    thread.locked = false;
-    if (channel.archived) {
-      thread.lockLocking = true;
-      await channel.setArchived(false);
-      await channel.setLocked(false);
-      await channel.setArchived(true);
-    } else {
-      await channel.setLocked(false);
+  await queueThreadEdit(thread.id, async () => {
+    if (!channel.locked) return;
+    try {
+      thread.locked = false;
+      if (channel.archived) {
+        thread.lockLocking = true;
+        await channel.setArchived(false);
+        await channel.setLocked(false);
+        await channel.setArchived(true);
+      } else {
+        await channel.setLocked(false);
+      }
+      info(Actions.Unlocked, thread);
+    } catch (err) {
+      thread.locked = true; // Revert on failure
+      logger.warn(
+        `Failed to unlock thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
     }
-    info(Actions.Unlocked, thread);
-  } catch (err) {
-    thread.locked = true; // Revert on failure
-    logger.warn(
-      `Failed to unlock thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+  });
 }
 
 export async function deleteThread(node_id: string | undefined) {
@@ -502,94 +554,136 @@ export async function getThreadChannel(node_id: string | undefined): Promise<{
   return { thread, channel };
 }
 
+/** Compare tag lists ignoring order, which carries no meaning. */
+export function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((tag) => b.includes(tag));
+}
+
+// Tag lists each thread had before and after the bot's recent edits, newest last.
+// ThreadUpdate can arrive after later edits have already been made, so the
+// latest list alone is not enough to recognise the bot's own events.
+const recentBotTags = new Map<string, { tags: string[]; until: number }[]>();
+const BOT_TAGS_TTL_MS = 5000;
+
+/** Whether a thread's tags come from the bot's newest edit, an older one, or neither. */
+export function matchBotEdit(
+  threadId: string,
+  tags: string[],
+): "latest" | "older" | undefined {
+  const recent = (recentBotTags.get(threadId) ?? []).filter(
+    (entry) => entry.until > Date.now(),
+  );
+  if (recent.length > 0) recentBotTags.set(threadId, recent);
+  else recentBotTags.delete(threadId);
+
+  const newest = recent[recent.length - 1];
+  if (newest && sameTags(newest.tags, tags)) return "latest";
+  return recent.some((entry) => sameTags(entry.tags, tags))
+    ? "older"
+    : undefined;
+}
+
+/**
+ * Apply a tag change to a thread, briefly unarchiving it if needed. `change`
+ * receives the current tags and returns the new ones.
+ */
+export async function editThreadTags(
+  thread: Thread,
+  channel: ThreadChannel<boolean>,
+  action: ActionValue,
+  change: (tags: string[]) => string[],
+): Promise<"changed" | "unchanged" | "failed"> {
+  return queueThreadEdit(thread.id, async () => {
+    // Uses the store, not channel.appliedTags: a late event can briefly set the
+    // cached channel back to an older state.
+    const oldTags = thread.appliedTags;
+    const newTags = change([...oldTags]);
+    if (sameTags(newTags, oldTags)) return "unchanged";
+
+    const entries = [oldTags, newTags].map((tags) => ({
+      tags,
+      until: Infinity,
+    }));
+    recentBotTags.set(thread.id, [
+      ...(recentBotTags.get(thread.id) ?? []),
+      ...entries,
+    ]);
+    thread.appliedTags = newTags;
+
+    try {
+      const wasArchived = channel.archived;
+      // Discord rejects edits to archived threads unless they also unarchive.
+      await channel.edit({ appliedTags: newTags, archived: false });
+      if (wasArchived || thread.closed) await channel.setArchived(true);
+      info(action, thread);
+      return "changed";
+    } catch (err) {
+      thread.appliedTags = [...channel.appliedTags];
+      logger.warn(
+        `Failed to update tags of thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
+      return "failed";
+    } finally {
+      for (const entry of entries) entry.until = Date.now() + BOT_TAGS_TTL_MS;
+    }
+  });
+}
+
+/**
+ * Give a thread one tag out of a group that allows only one (Status, Priority or
+ * issue type). Replaces every tag of the group, not just the previous value
+ * GitHub reports: the thread may have missed an earlier change.
+ */
+export async function replaceGroupTag(
+  node_id: string,
+  newTagId: string,
+  groupTagIds: Set<string>,
+  group: string,
+) {
+  const { thread, channel } = await getThreadChannel(node_id);
+  if (!thread || !channel) return;
+
+  await editThreadTags(thread, channel, Actions.Tagged, (tags) => {
+    const otherTags = tags.filter((t) => !groupTagIds.has(t));
+    if (otherTags.length >= TAG_BUDGET.perThread) {
+      logger.warn(
+        `Thread ${thread.title}: Cannot add ${group} tag, at ${TAG_BUDGET.perThread}-tag limit`,
+      );
+      return tags;
+    }
+    return [...otherTags, newTagId];
+  });
+}
+
 export async function addTagToThread(node_id: string, tagId: string) {
   const { thread, channel } = await getThreadChannel(node_id);
   if (!thread || !channel) return;
 
-  // Sync store with actual Discord state to prevent stale overwrites
-  thread.appliedTags = [...channel.appliedTags];
-
-  // Check if tag is already applied
-  if (thread.appliedTags.includes(tagId)) return;
-
-  // Respect Discord's 5-tag per-thread limit
-  if (thread.appliedTags.length >= 5) {
-    logger.warn(
-      `Thread ${thread.title}: Cannot add tag, already at 5-tag limit`,
-    );
-    return;
-  }
-
-  const newTags = [...thread.appliedTags, tagId].slice(0, 5);
-
-  // Set lock flag before making the change
-  thread.lockTagging = true;
-
-  try {
-    // Handle archived threads: unarchive, modify, re-archive
-    const wasArchived = channel.archived;
-    if (wasArchived) {
-      await channel.setArchived(false);
+  await editThreadTags(thread, channel, Actions.Tagged, (tags) => {
+    if (tags.includes(tagId)) return tags;
+    if (tags.length >= TAG_BUDGET.perThread) {
+      logger.warn(
+        `Thread ${thread.title}: Cannot add tag, already at ${TAG_BUDGET.perThread}-tag limit`,
+      );
+      return tags;
     }
-
-    await channel.setAppliedTags(newTags);
-    thread.appliedTags = newTags;
-
-    if (wasArchived) {
-      await channel.setArchived(true);
-    }
-
-    info(Actions.Tagged, thread);
-  } catch (err) {
-    logger.warn(
-      `Failed to add tag to thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+    return [...tags, tagId];
+  });
 }
 
 export async function removeTagFromThread(node_id: string, tagId: string) {
   const { thread, channel } = await getThreadChannel(node_id);
   if (!thread || !channel) return;
 
-  // Sync store with actual Discord state to prevent stale overwrites
-  thread.appliedTags = [...channel.appliedTags];
-
-  // Check if tag is actually applied
-  if (!thread.appliedTags.includes(tagId)) return;
-
-  const newTags = thread.appliedTags.filter((t) => t !== tagId);
-
-  // Don't remove the last tag if the forum requires one
-  if (newTags.length === 0) {
-    logger.warn(
-      `Thread ${thread.title}: Cannot remove last tag, forum requires at least one`,
-    );
-    return;
-  }
-
-  // Set lock flag before making the change
-  thread.lockTagging = true;
-
-  try {
-    // Handle archived threads: unarchive, modify, re-archive
-    const wasArchived = channel.archived;
-    if (wasArchived) {
-      await channel.setArchived(false);
+  await editThreadTags(thread, channel, Actions.Untagged, (tags) => {
+    if (tags.length === 1 && tags[0] === tagId) {
+      logger.warn(
+        `Thread ${thread.title}: Cannot remove last tag, forum requires at least one`,
+      );
+      return tags;
     }
-
-    await channel.setAppliedTags(newTags);
-    thread.appliedTags = newTags;
-
-    if (wasArchived) {
-      await channel.setArchived(true);
-    }
-
-    info(Actions.Untagged, thread);
-  } catch (err) {
-    logger.warn(
-      `Failed to remove tag from thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+    return tags.filter((t) => t !== tagId);
+  });
 }
 
 /**
@@ -919,19 +1013,13 @@ export function syncPriorityTags(columns: ProjectColumn[]) {
 
 export async function updateKanbanTag(
   contentNodeId: string,
-  oldColumnName: string | undefined,
   newColumnName: string,
   // Defaults to Status so existing callers are unchanged; Priority passes its
   // own map so each field replaces only its own tag.
   tagMap: Map<string, string> = store.kanbanTagMap,
   field = "Kanban",
 ) {
-  const { thread, channel } = await getThreadChannel(contentNodeId);
-  if (!thread || !channel) return;
-
-  const oldTagId = oldColumnName ? tagMap.get(oldColumnName) : undefined;
   const newTagId = tagMap.get(newColumnName);
-
   if (!newTagId) {
     logger.warn(
       `${field}: No Discord tag found for column "${newColumnName}" -- column may not be synced`,
@@ -939,45 +1027,12 @@ export async function updateKanbanTag(
     return;
   }
 
-  // Build new tags: remove this field's old tag, add the new one (never accumulate)
-  let newTags = [...thread.appliedTags];
-  if (oldTagId) {
-    newTags = newTags.filter((t) => t !== oldTagId);
-  }
-
-  if (!newTags.includes(newTagId)) {
-    if (newTags.length >= TAG_BUDGET.perThread) {
-      logger.warn(
-        `Thread ${thread.title}: Cannot add ${field} tag, at ${TAG_BUDGET.perThread}-tag limit`,
-      );
-      return;
-    }
-    newTags.push(newTagId);
-  }
-
-  // Set lock flag before making Discord API calls
-  thread.lockTagging = true;
-
-  try {
-    // Handle archived threads: unarchive, modify, re-archive
-    const wasArchived = channel.archived;
-    if (wasArchived) {
-      await channel.setArchived(false);
-    }
-
-    await channel.setAppliedTags(newTags);
-    thread.appliedTags = newTags;
-
-    if (wasArchived) {
-      await channel.setArchived(true);
-    }
-
-    info(Actions.Tagged, thread);
-  } catch (err) {
-    logger.warn(
-      `Failed to update kanban tag for thread ${thread.id}: ${err instanceof Error ? err.message : "Unknown error"}`,
-    );
-  }
+  await replaceGroupTag(
+    contentNodeId,
+    newTagId,
+    new Set(tagMap.values()),
+    field,
+  );
 }
 
 export async function enrichThreadAfterIssueCreation(thread: Thread) {

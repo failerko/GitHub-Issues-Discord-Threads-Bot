@@ -129,7 +129,7 @@ jest.mock("@octokit/rest", () => ({
 
 1. **Thread State Synchronization** (`discordHandlers.ts` lines 89-117):
    - Complex logic for archive/lock with 500ms timeout
-   - Flag to prevent cascading updates: `lockLocking`
+   - Flag to prevent cascading lock updates: `lockLocking`
    - Requires simulating Discord event timing
 
 2. **Async Promise Chains** (`discordActions.ts`):
